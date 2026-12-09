@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 FEATURE_COLUMNS = ["closing_price", "trade_volume", "daily_return", "ma_5", "ma_10", "volatility_5"]
 TARGET_COLUMN = "target_next_close"
+RETURN_COLUMN = "target_next_return"  # payout-free; what return models are trained on
 MODEL_NAME = "b3-pulse-baseline"
 MODEL_ALIAS = "champion"
 RANDOM_STATE = 42
@@ -39,7 +40,7 @@ def load_dataset(ticker: str) -> pd.DataFrame:
         order by trade_date
     """).df()
     con.close()
-    return df.dropna(subset=[*FEATURE_COLUMNS, TARGET_COLUMN]).reset_index(drop=True)
+    return df.dropna(subset=[*FEATURE_COLUMNS, TARGET_COLUMN, RETURN_COLUMN]).reset_index(drop=True)
 
 
 def chronological_split(

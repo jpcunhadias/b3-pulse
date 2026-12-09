@@ -62,6 +62,10 @@ the resulting case-study narrative stronger.
   - **C** (date calc): `days_since_last_session`, a lag-based gap in
     trading days (surfaces weekends/holidays; useful as a model feature
     later).
+
+  Since 2026-12-09 silver also carries `adjusted_close` (the close with
+  later dividends and splits taken out), and ingestion leaves out a
+  session that is still trading.
   - Output: `s3://silver/`, partitioned by `(ticker, dt)`.
 - `transform/catalog.py`: registers the silver Parquet as a view
   (`warehouse.refined_quotes`) in a persisted DuckDB file
@@ -85,7 +89,10 @@ the writeup, not core path.
   `refined_quotes` into a gold-layer feature table: `daily_return`, `ma_5`,
   `ma_10`, `volatility_5`, and `target_next_close` (the one deliberately
   forward-looking column — the supervised label). Written to
-  `s3://features/`, registered as `warehouse.features`.
+  `s3://features/`, registered as `warehouse.features`. Since 2026-12-09
+  the returns, averages and volatility come from `adjusted_close`, so a
+  payout is not read as a loss, and `target_next_return` is the payout-free
+  label that return models train on.
 - **2b (done)** — `models/baseline/train.py`: `GradientBoostingRegressor`
   predicting `target_next_close` from the feature set, with a strictly
   chronological train/test split (never shuffle time series — the LSTM
@@ -152,63 +159,62 @@ with a block-bootstrap interval on the difference, five seeds, and the
 same recipe from three earlier cutoffs. Hyperparameters are fixed and
 were not tuned on the test rows.
 
-First result, from the run on the home server's GPU on 2026-12-09
-(PETR4.SA, version 1 of `b3-pulse-lstm` in the server's registry, held-out
-days 2025-02-26 to 2026-12-08):
+Result, from the run on the home server's GPU on 2026-12-09 (PETR4.SA,
+version 2 of `b3-pulse-lstm` in the server's registry, held-out days
+2025-02-25 to 2026-12-07, after the three fixes below):
 
 | Predictor | MAE on the last 444 trading days (BRL) |
 |---|---|
-| LSTM (served seed; five seeds give 0.535 ± 0.001) | 0.535 |
-| Persistence: tomorrow's close = today's close | 0.536 |
-| 5-day moving average | 0.889 |
-| Gradient-boosting baseline, retrained on the same split | 2.127 |
+| LSTM (served seed; five seeds give 0.532 ± 0.001) | 0.533 |
+| Persistence: tomorrow's close = today's close | 0.535 |
+| 5-day moving average | 0.883 |
+| Gradient-boosting baseline, retrained on the same split | 2.193 |
 
-The LSTM ties with persistence: the difference is −0.002 BRL with a 95%
-interval of −0.009 to +0.005, and it beat persistence in one of the three
-earlier cutoffs. A run on the Mac the day before, with one day less of
-data, came out at +0.002. Its predicted returns are about an eighth as
-variable as the real ones, which is to say it has learned to predict
-roughly "no change". That is the expected outcome for next-day prices
-from price history alone.
+The LSTM does not beat persistence beyond the noise: the difference is
+−0.003 BRL a day with a 95% interval of −0.006 to +0.001, and it beat
+persistence in one of the three earlier cutoffs. The seed chosen on
+validation loss stopped after its first epoch, which is to say the best
+thing it found was to predict roughly "no change". That is the expected
+outcome for next-day prices from price history alone. The promotion rule
+registered the version, tagged it with that sentence, and left the
+`champion` alias alone.
 
-Is that the data or the pipeline? Checked on 2026-12-09:
+Is that the data or the pipeline? Checked on 2026-12-09, before the fixes:
 
 - **The pipeline finds a pattern when there is one.** Fed made-up price
   series where tomorrow's return is a known fraction of today's, it
   recovered most of the possible gain (2.2% of a possible 2.0%, 4.3% of
   4.6%, 10.4% of 13.4%) and reported nothing when the fraction was zero.
 - **The test can see an improvement of about 2% in MAE** (the interval's
-  half-width on 444 days is 1.7%). Anything smaller is invisible to it.
+  half-width on 444 days was 1.7%). Anything smaller is invisible to it.
 - **The real returns carry no stable pattern.** The day-to-day correlation
   of returns is −0.08 in the training years and +0.09 in the test window;
   a linear regression on the same inputs also ties with persistence
-  (+0.0003 BRL), and the LSTM calls the direction right on 50.9% of days,
+  (+0.0003 BRL), and the LSTM called the direction right on 50.9% of days,
   where "always up" is right on 53.8%.
 
-Three gaps this run exposed, none fixed yet:
+Three gaps the first server run exposed, all fixed the same day:
 
-- **The promotion rule can be passed by luck.** It compares point values,
-  so the server run was promoted for a 0.002 BRL win that is well inside
-  the interval. The rule should ask for a win the interval supports.
-- **An in-progress trading day is ingested as if it had closed.** The
+- **The promotion rule could be passed by luck.** It compared point
+  values, so the first run (version 1) was promoted for a 0.002 BRL win
+  well inside the interval; a run on the Mac a day earlier had lost by the
+  same margin. A candidate now has to win on the whole 95% interval of the
+  day-by-day difference, against persistence and against the champion.
+  Version 1's alias was removed by hand and the version tagged with why.
+- **An in-progress trading day was ingested as if it had closed.** That
   run happened during B3's trading hours, so the last training label and
-  the API's `as_of_date` used a partial bar for 2026-12-09.
-- **Returns come from unadjusted prices.** On 32 of 2,221 days a dividend
-  or interest-on-equity payout makes the raw close fall while the adjusted
-  price did not (2022-08-12: −12.5% raw, +7.4% adjusted). The model trains
-  on those as if they were crashes. A side experiment with adjusted prices
-  gave +0.9% over persistence (interval +0.1% to +1.8%); that is one
-  variant looked at after the fact, a reason to fix the data, not a
-  result.
+  the API's `as_of_date` used a partial bar. Ingestion now keeps a day
+  only once 19:00 has passed in São Paulo.
+- **Returns came from unadjusted prices.** On 31 of 2,219 days a dividend
+  or interest-on-equity payout made the raw close fall while the adjusted
+  price did not (2022-08-12: −12.5% raw, +7.4% adjusted), and the model
+  trained on those as crashes. Returns, moving averages and volatility
+  now come from the adjusted close; quoted closes are unchanged. The score
+  is still taken against the next quoted close, so on the eight ex-payout
+  days of the test window the model and persistence miss alike.
 
-- LSTM trained on the same silver data.
-- Model versioned in the MLflow registry.
-- FastAPI `/predict` — planned: Dockerize it and deploy to a low-cost
-  target (only MinIO runs in Docker today, via `infra/docker-compose.yml`).
-- Structured logging + a `/metrics` endpoint; Grafana for latency/
-  throughput; a rolling-MAE panel as a simple drift signal.
-- Planned: CD via GitHub Actions. (CI — ruff + pytest on every push and
-  PR — already runs in `.github/workflows/ci.yml`.)
+What the fixes changed in the result: the gap went from −0.002 (interval
+−0.009 to +0.005) to −0.003 (−0.006 to +0.001). Narrower, same verdict.
 
 ## Content plan
 

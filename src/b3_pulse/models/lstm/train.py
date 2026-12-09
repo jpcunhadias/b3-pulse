@@ -32,6 +32,7 @@ from b3_pulse.config import settings
 from b3_pulse.logging_config import configure_logging
 from b3_pulse.models.baseline.train import (
     FEATURE_COLUMNS,
+    RETURN_COLUMN,
     TARGET_COLUMN,
     load_dataset,
     naive_baseline_maes,
@@ -46,6 +47,7 @@ from b3_pulse.models.lstm.model import (
     Scaler,
     stationary_inputs,
 )
+from b3_pulse.models.stats import block_bootstrap_mean
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +92,13 @@ def build_windows(df: pd.DataFrame, positions: np.ndarray, lookback: int) -> np.
 
 
 def next_day_returns(df: pd.DataFrame) -> np.ndarray:
-    close = df["closing_price"].to_numpy(dtype=np.float64)
-    return df[TARGET_COLUMN].to_numpy(dtype=np.float64) / close - 1.0
+    """The training label: tomorrow's return with payouts taken out.
+
+    The score is still taken against tomorrow's quoted close
+    (`TARGET_COLUMN`). On the few ex-payout days that close drops by the
+    payout, which the model and persistence miss alike.
+    """
+    return df[RETURN_COLUMN].to_numpy(dtype=np.float64)
 
 
 def fit(train_df: pd.DataFrame, config: Config, seed: int, device: str = "cpu") -> Fitted:
@@ -167,23 +174,6 @@ def predict_closes(
     closes = df["closing_price"].to_numpy(dtype=np.float64)[positions]
     predicted: np.ndarray = closes * (1.0 + predicted_returns)
     return predicted
-
-
-def block_bootstrap_mean(
-    values: np.ndarray, block: int = 5, resamples: int = 2000, seed: int = 0
-) -> tuple[float, float]:
-    """95% interval for the mean of a daily series, resampling runs of days.
-
-    Neighbouring days are not independent, so whole blocks are drawn
-    (moving-block bootstrap) instead of single days.
-    """
-    rng = np.random.default_rng(seed)
-    n = len(values)
-    block = min(block, n)
-    starts = rng.integers(0, n - block + 1, size=(resamples, -(-n // block)))
-    index = (starts[:, :, None] + np.arange(block)).reshape(resamples, -1)[:, :n]
-    means = values[index].mean(axis=1)
-    return float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))
 
 
 def evaluate(
