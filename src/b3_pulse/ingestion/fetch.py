@@ -6,6 +6,7 @@ import pandas as pd
 import yfinance as yf
 
 from b3_pulse.config import settings
+from b3_pulse.lake import bronze_root, s3_storage_options
 from b3_pulse.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -24,14 +25,10 @@ def fetch_history(ticker: str, start_date: str, end_date: str | None) -> pd.Data
 
 
 def write_bronze(df: pd.DataFrame, ticker: str) -> list[str]:
-    storage_options = {
-        "key": settings.minio_access_key,
-        "secret": settings.minio_secret_key,
-        "client_kwargs": {"endpoint_url": settings.minio_endpoint},
-    }
+    storage_options = s3_storage_options()
     written = []
     for dt, day_df in df.groupby("dt"):
-        path = f"s3://{settings.bronze_bucket}/{ticker}/dt={dt}/data.parquet"
+        path = f"{bronze_root()}/{ticker}/dt={dt}/data.parquet"
         day_df.to_parquet(path, index=False, storage_options=storage_options)
         written.append(path)
     return written
