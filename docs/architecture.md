@@ -135,7 +135,14 @@ persistence. The fix is a modelling one, not more data: predict the
 next-day return (or change) and add the last close back, with
 persistence as the reference to beat.
 
-### Part 3 — Deep learning + MLOps (not started)
+### Part 3 — Deep learning + MLOps (in progress)
+
+Started 2026-12-09 with the serving side: the API follows the registry's
+`champion` alias in the background, the lake code runs against a
+single-bucket store, and the home-server image and compose file exist
+([`deploy.md`](deploy.md)). Not deployed yet, and the LSTM is not written.
+The list below is the plan as first written; the deploy target became the
+home server.
 
 - LSTM trained on the same silver data.
 - Model versioned in the MLflow registry.
