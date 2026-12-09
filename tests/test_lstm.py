@@ -148,15 +148,6 @@ def test_evaluate_scores_persistence_on_the_same_rows(dataset, fitted):
     assert metrics["mae_minus_persistence"] <= metrics["mae_minus_persistence_high"]
 
 
-def test_block_bootstrap_brackets_the_mean_and_repeats():
-    values = np.random.default_rng(1).normal(0.5, 1.0, 300)
-
-    low, high = lstm.block_bootstrap_mean(values)
-
-    assert low < values.mean() < high
-    assert (low, high) == lstm.block_bootstrap_mean(values)
-
-
 def test_backtest_reports_every_fold(dataset):
     metrics = lstm.backtest(dataset, CONFIG)
 

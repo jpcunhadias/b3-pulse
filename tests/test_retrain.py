@@ -28,8 +28,8 @@ def test_the_job_refreshes_trains_and_hands_the_result_to_the_promotion_rule(mon
     calls = run_job(monkeypatch, ["--ticker", "PETR4.SA"])
 
     assert calls["refreshed"] == ["PETR4.SA"]
-    name, version, mae, persistence_mae, dataset, n_test = calls["promotion"]
-    assert (name, version, mae, persistence_mae, n_test) == ("b3-pulse-lstm", "7", 0.5, 0.6, 40)
+    name, version, dataset, n_test = calls["promotion"]
+    assert (name, version, n_test) == ("b3-pulse-lstm", "7", 40)
     assert dataset is calls["dataset"]
 
 

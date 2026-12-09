@@ -52,12 +52,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     result = lstm.run(args.ticker, args.require_gpu)
     registry.promote_if_better(
-        lstm.MODEL_NAME,
-        result.model_version,
-        result.mae,
-        result.persistence_mae,
-        load_dataset(args.ticker),
-        result.n_test,
+        lstm.MODEL_NAME, result.model_version, load_dataset(args.ticker), result.n_test
     )
     return 0
 
