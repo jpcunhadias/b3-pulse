@@ -6,10 +6,10 @@ stack of Postgres, an S3-compatible object store (Garage) and MLflow. It
 is private: reachable over my VPN (Tailscale) only, and sometimes switched
 off for days. Nothing here is a public URL.
 
-**Status: not deployed yet.** Written on 2026-12-09. The files below
-exist and pass the checks listed under "What has been checked"; the image
-has not been built and nothing runs on the server. When the deploy is
-done, change this line and correct anything that turned out different.
+**Status: deployed on 2026-12-09.** The API runs on the server and serves
+`b3-pulse-baseline@champion`; the lake is in Garage and both models are in
+the shared MLflow. Still open: the lake has not yet been seen in a nightly
+backup, and no reboot test has been done.
 
 Local development is unchanged: `infra/docker-compose.yml` (MinIO), a
 SQLite `mlflow.db`, and the commands in the README.
@@ -24,7 +24,7 @@ Shared stack:   MLflow account (tracking and registry), Garage bucket (the lake)
 State:          bronze / silver / features parquet -> Garage bucket b3-pulse   -> in the nightly backup
                 runs, metrics, registered models   -> MLflow                    -> in the nightly backup
                 warehouse.duckdb (views only)      -> /tmp in each container    -> not backed up, rebuilt on open
-GPU:            jobs only. Not measured yet; fill in after the first LSTM run.
+GPU:            jobs only. A full retrain (ingest, 8 fits, logging) takes about 40 s; memory not measured.
 Schedule:       none yet. Planned: weekly retrain, Sundays 04:00 server time.
 Writes on the server: clone, 2 accounts, image build, compose up
 ```
@@ -93,7 +93,7 @@ ssh home 'cut -d= -f1 ~/projects/b3-pulse/.env.server'      # key names only
 ```
 
 The rest runs on the server, inside tmux (the first build downloads
-about 6 GB of PyTorch and CUDA libraries):
+about 6 GB of PyTorch and CUDA libraries; the image is 10.3 GB):
 
 ```bash
 ssh home
@@ -190,7 +190,7 @@ is a separate step in the provisioning repo.
 
 ## What has been checked
 
-On 2026-12-09, before any deploy:
+On 2026-12-09, before the deploy:
 
 - `ruff`, `mypy` and `pytest` on the Mac; the tests use no live service.
 - The retrain job end to end on the Mac's CPU against a throwaway MLflow:
@@ -205,15 +205,28 @@ On 2026-12-09, before any deploy:
   the given address and port only, no GPU; `train` with the GPU and
   behind a profile; an empty `TAILSCALE_IP` or a missing key is an error.
 
-Not checked, because it needs the deploy: the image build, the lake code
-against Garage, MLflow through `http://mlflow:5000` (the project's client
-is 3.16, the server 3.15.1), and how fast `/quotes` and `/predict` are
-when every request reads about 2,000 one-day parquet files from Garage.
+On 2026-12-09, on the server:
+
+- The image built from the lock file, and the GPU check passed inside it.
+- The pipeline filled the lake in Garage in 17 s (2,222 daily partitions).
+- The full check passed: feature store read, a run and an artifact
+  through `http://mlflow:5000` and back (client 3.16, server 3.15.1).
+- The baseline and the LSTM trained and registered; the LSTM on the GPU.
+- The API came up healthy on the Tailscale address only (the same port is
+  refused on the LAN address), with no GPU and no volume.
+- From the Mac over the VPN: `/health` names `b3-pulse-baseline` version
+  1, `/predict` returns that same version, `/model/metrics` its run, and
+  an unknown ticker gets a 404. Each answer takes about 0.7 to 1.1 s.
+
+Not checked yet: the lake in a nightly backup, a reboot, and the API
+serving a registered LSTM version.
 
 ## What comes next
 
-- The first LSTM run on the server, and the decision it forces: in
-  development runs the LSTM ties with persistence (see the build log in
-  `architecture.md`), so the rule does not promote it.
+- Three gaps the first server run exposed (details in the build log in
+  `architecture.md`): the promotion rule can be passed by a win inside the
+  noise, an in-progress trading day is ingested as if it had closed, and
+  returns are computed from prices that are not adjusted for dividends.
+- What the API should serve, given that the LSTM ties with persistence.
 - The weekly retrain as a systemd timer that skips the run when the GPU
   is busy and reports failures.

@@ -152,26 +152,54 @@ with a block-bootstrap interval on the difference, five seeds, and the
 same recipe from three earlier cutoffs. Hyperparameters are fixed and
 were not tuned on the test rows.
 
-First result, from a development run on the Mac's CPU on 2026-12-09
-(PETR4.SA, data to 2026-12-07, a throwaway local registry; the server
-run's logged metrics replace these figures once it exists):
+First result, from the run on the home server's GPU on 2026-12-09
+(PETR4.SA, version 1 of `b3-pulse-lstm` in the server's registry, held-out
+days 2025-02-26 to 2026-12-08):
 
 | Predictor | MAE on the last 444 trading days (BRL) |
 |---|---|
-| Persistence: tomorrow's close = today's close | 0.535 |
-| LSTM (served seed; five seeds give 0.536 ± 0.002) | 0.537 |
+| LSTM (served seed; five seeds give 0.535 ± 0.001) | 0.535 |
+| Persistence: tomorrow's close = today's close | 0.536 |
 | 5-day moving average | 0.889 |
-| Gradient-boosting baseline, retrained on the same split | 2.149 |
+| Gradient-boosting baseline, retrained on the same split | 2.127 |
 
-The LSTM ties with persistence: the difference is +0.002 BRL with a 95%
-interval of −0.007 to +0.011, and it beat persistence in one of the three
-earlier cutoffs. Its predicted returns are about an eighth as variable as
-the real ones, which is to say it has learned to predict roughly "no
-change".
-That is the expected outcome for next-day prices from price history
-alone, and the promotion rule treats it accordingly: the version is
-registered and tagged "does not beat persistence", and the `champion`
-alias is not moved.
+The LSTM ties with persistence: the difference is −0.002 BRL with a 95%
+interval of −0.009 to +0.005, and it beat persistence in one of the three
+earlier cutoffs. A run on the Mac the day before, with one day less of
+data, came out at +0.002. Its predicted returns are about an eighth as
+variable as the real ones, which is to say it has learned to predict
+roughly "no change". That is the expected outcome for next-day prices
+from price history alone.
+
+Is that the data or the pipeline? Checked on 2026-12-09:
+
+- **The pipeline finds a pattern when there is one.** Fed made-up price
+  series where tomorrow's return is a known fraction of today's, it
+  recovered most of the possible gain (2.2% of a possible 2.0%, 4.3% of
+  4.6%, 10.4% of 13.4%) and reported nothing when the fraction was zero.
+- **The test can see an improvement of about 2% in MAE** (the interval's
+  half-width on 444 days is 1.7%). Anything smaller is invisible to it.
+- **The real returns carry no stable pattern.** The day-to-day correlation
+  of returns is −0.08 in the training years and +0.09 in the test window;
+  a linear regression on the same inputs also ties with persistence
+  (+0.0003 BRL), and the LSTM calls the direction right on 50.9% of days,
+  where "always up" is right on 53.8%.
+
+Three gaps this run exposed, none fixed yet:
+
+- **The promotion rule can be passed by luck.** It compares point values,
+  so the server run was promoted for a 0.002 BRL win that is well inside
+  the interval. The rule should ask for a win the interval supports.
+- **An in-progress trading day is ingested as if it had closed.** The
+  run happened during B3's trading hours, so the last training label and
+  the API's `as_of_date` used a partial bar for 2026-12-09.
+- **Returns come from unadjusted prices.** On 32 of 2,221 days a dividend
+  or interest-on-equity payout makes the raw close fall while the adjusted
+  price did not (2022-08-12: −12.5% raw, +7.4% adjusted). The model trains
+  on those as if they were crashes. A side experiment with adjusted prices
+  gave +0.9% over persistence (interval +0.1% to +1.8%); that is one
+  variant looked at after the fact, a reason to fix the data, not a
+  result.
 
 - LSTM trained on the same silver data.
 - Model versioned in the MLflow registry.

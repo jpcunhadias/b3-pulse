@@ -17,7 +17,7 @@ version control — not published in this repo.
 |---|---|---|
 | 1 | Ingestion + lakehouse (bronze/silver) | Done |
 | 2 | Feature store + baseline model + API + dashboard | Done |
-| 3 | LSTM forecaster + MLOps | In progress: LSTM, promotion rule and retrain job written, home-server deploy files in place; not deployed yet, and the LSTM only ties with the naive forecast (see the build log) |
+| 3 | LSTM forecaster + MLOps | In progress: LSTM, promotion rule and retrain job written and running on the home server; the LSTM only ties with the naive forecast, and three gaps are open (see the build log) |
 
 ## Architecture
 
@@ -106,7 +106,7 @@ until a model is loaded.
 
 Part 3 trains on a GPU and serves from a private home server, reachable
 over a VPN only. The image, the compose file and the commands are in
-[`docs/deploy.md`](docs/deploy.md). Not deployed yet.
+[`docs/deploy.md`](docs/deploy.md). Deployed on 2026-12-09.
 
 ## Inspecting data and model runs
 
