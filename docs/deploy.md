@@ -7,9 +7,12 @@ is private: reachable over my VPN (Tailscale) only, and sometimes switched
 off for days. Nothing here is a public URL.
 
 **Status: deployed on 2026-12-09.** The API runs on the server and serves
-`b3-pulse-baseline@champion`; the lake is in Garage and both models are in
-the shared MLflow. Redeployed the same day with three fixes (build log in
-`architecture.md`); no LSTM version holds `champion`. Still open: the lake has not yet been seen in a nightly
+version 2 of `b3-pulse-lstm`; the lake is in Garage and both models are in
+the shared MLflow. That version matches persistence and does not beat it,
+so the promotion rule did not promote it: its `champion` alias was set by
+hand, because the alternative was the baseline, which is four times
+worse (build log in `architecture.md`). Still open: the weekly timer is
+written but not installed, the lake has not yet been seen in a nightly
 backup, and no reboot test has been done.
 
 Local development is unchanged: `infra/docker-compose.yml` (MinIO), a
@@ -26,8 +29,8 @@ State:          bronze / silver / features parquet -> Garage bucket b3-pulse   -
                 runs, metrics, registered models   -> MLflow                    -> in the nightly backup
                 warehouse.duckdb (views only)      -> /tmp in each container    -> not backed up, rebuilt on open
 GPU:            jobs only. A full retrain (ingest, 8 fits, logging) takes about 40 s; memory not measured.
-Schedule:       none yet. Planned: weekly retrain, Sundays 04:00 server time.
-Writes on the server: clone, 2 accounts, image build, compose up
+Schedule:       weekly retrain, systemd timer, Sundays 04:00 server time
+Writes on the server: clone, 2 accounts, image build, compose up, timer (sudo)
 ```
 
 No Postgres database: nothing in the service writes relational state yet.
@@ -159,6 +162,40 @@ curl -s 'http://gagau:8100/model/metrics?ticker=PETR4.SA'
 - Coming back after a reboot is only proven by a reboot. That takes the
   whole server down, so it is done on purpose, not as part of a deploy.
 
+## The weekly retrain
+
+`deploy/retrain.sh` is the job as the server runs it, by hand in tmux or
+from the timer. It runs one retrain at a time, skips the run (with a push
+notification) if anything is computing on the GPU, and waits for MLflow
+after a boot.
+
+```bash
+bash deploy/retrain.sh                                   # by hand, in tmux
+ssh -t home 'sudo bash ~/projects/b3-pulse/deploy/install-timer.sh'
+ssh home 'systemctl list-timers b3-pulse-retrain.timer --no-pager'
+```
+
+- Sundays 04:00 server time (São Paulo): the market is closed, so
+  Friday's session is final, and the nightly backup at midnight is long
+  done. `Persistent=true`: a run missed while the server was off happens
+  after the next boot.
+- A skipped run is not queued. Run it later by hand.
+- A finished run pushes a notification. A failed or timed-out one is
+  reported by the unit's `OnFailure=`, which the installer sets when the
+  server's `notify-failure@.service` exists.
+- The retrain registers a new version every week. It becomes `champion`
+  only under the promotion rule, so most weeks nothing changes in what
+  the API serves.
+- Logs: `journalctl -u b3-pulse-retrain -n 50 --no-pager`.
+
+To remove it (the second line deletes files):
+
+```bash
+sudo systemctl disable --now b3-pulse-retrain.timer
+sudo rm /etc/systemd/system/b3-pulse-retrain.service /etc/systemd/system/b3-pulse-retrain.timer
+sudo systemctl daemon-reload
+```
+
 ## Update
 
 ```bash
@@ -220,11 +257,15 @@ On 2026-12-09, on the server:
   2, `/predict` returns that same version, `/model/metrics` its run, and
   an unknown ticker gets a 404. Each answer takes about 0.7 to 1.1 s.
 
-Not checked yet: the lake in a nightly backup, a reboot, and the API
-serving a registered LSTM version.
+Later the same day the API was switched to `b3-pulse-lstm` version 2
+(trained on the GPU, loaded on the CPU): `/health`, `/predict` and
+`/model/metrics` agree on it.
+
+Not checked yet: the lake in a nightly backup, and a reboot.
 
 ## What comes next
 
-- What the API should serve, given that the LSTM ties with persistence.
-- The weekly retrain as a systemd timer that skips the run when the GPU
-  is busy and reports failures.
+- Installing the weekly timer, after a run of `deploy/retrain.sh` by hand.
+- Inputs that might carry information the price history does not: Brent,
+  USD/BRL, the Ibovespa. Until something beats persistence beyond the
+  noise, the served model is an honest "no change".

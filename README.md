@@ -60,7 +60,7 @@ src/b3_pulse/
                 model_store.py  -- loads the champion in the background and follows the alias
   dashboard/    app.py          -- Streamlit UI, consumes the API over HTTP
 infra/          docker-compose.yml -- local MinIO + bucket bootstrap
-Dockerfile, compose.server.yaml -- the home-server deploy (docs/deploy.md)
+Dockerfile, compose.server.yaml, deploy/ -- the home-server deploy and its weekly retrain (docs/deploy.md)
 tests/          SQL-logic and API unit tests (no live infra required)
 ```
 

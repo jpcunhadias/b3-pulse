@@ -177,7 +177,10 @@ validation loss stopped after its first epoch, which is to say the best
 thing it found was to predict roughly "no change". That is the expected
 outcome for next-day prices from price history alone. The promotion rule
 registered the version, tagged it with that sentence, and left the
-`champion` alias alone.
+`champion` alias alone. The alias was then set by hand, and the version
+tagged to say so: the API had been serving the baseline, which is four
+times worse than "no change", and an honest "no change" is the better
+thing to serve.
 
 Is that the data or the pipeline? Checked on 2026-12-09, before the fixes:
 
