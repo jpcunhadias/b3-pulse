@@ -27,6 +27,10 @@ aggregated as (
         min(low) as low,
         first(open order by date) as open,
         last(close order by date) as closing_price,   -- B: renamed from `close`
+        -- The close with later dividends and splits taken out. Returns are
+        -- computed from it: on a payout day the raw close drops by the
+        -- payout, which is not a loss.
+        last("adj close" order by date) as adjusted_close,
         sum(volume) as trade_volume                    -- A + B: aggregated & renamed from `volume`
     from bronze
     group by ticker, dt

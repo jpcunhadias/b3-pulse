@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from b3_pulse.models.baseline.train import FEATURE_COLUMNS, TARGET_COLUMN
+from b3_pulse.models.baseline.train import FEATURE_COLUMNS, RETURN_COLUMN, TARGET_COLUMN
 from b3_pulse.models.lstm import train as lstm
 from b3_pulse.models.lstm.model import INPUT_NAMES, Config, LSTMForecaster, stationary_inputs
 from b3_pulse.models.registry import predict_next, serving_spec, window_mae
@@ -28,6 +28,7 @@ def make_dataset(n: int = 160, start_price: float = 10.0) -> pd.DataFrame:
         }
     )
     df[TARGET_COLUMN] = df["closing_price"].shift(-1)
+    df[RETURN_COLUMN] = df[TARGET_COLUMN] / df["closing_price"] - 1
     return df.dropna(subset=[*FEATURE_COLUMNS, TARGET_COLUMN]).reset_index(drop=True)
 
 
@@ -81,7 +82,7 @@ def test_scaling_never_sees_the_validation_rows(dataset):
     must leave the scaling statistics untouched.
     """
     changed = dataset.iloc[:120].copy()
-    changed.loc[103:, TARGET_COLUMN] *= 3
+    changed.loc[103:, [TARGET_COLUMN, RETURN_COLUMN]] *= 3
     changed.loc[104:, ["daily_return", "trade_volume", "volatility_5"]] *= 3
 
     first = lstm.fit(dataset.iloc[:120], CONFIG, seed=0).forecaster

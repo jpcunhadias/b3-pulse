@@ -32,6 +32,7 @@ from b3_pulse.config import settings
 from b3_pulse.logging_config import configure_logging
 from b3_pulse.models.baseline.train import (
     FEATURE_COLUMNS,
+    RETURN_COLUMN,
     TARGET_COLUMN,
     load_dataset,
     naive_baseline_maes,
@@ -90,8 +91,13 @@ def build_windows(df: pd.DataFrame, positions: np.ndarray, lookback: int) -> np.
 
 
 def next_day_returns(df: pd.DataFrame) -> np.ndarray:
-    close = df["closing_price"].to_numpy(dtype=np.float64)
-    return df[TARGET_COLUMN].to_numpy(dtype=np.float64) / close - 1.0
+    """The training label: tomorrow's return with payouts taken out.
+
+    The score is still taken against tomorrow's quoted close
+    (`TARGET_COLUMN`). On the few ex-payout days that close drops by the
+    payout, which the model and persistence miss alike.
+    """
+    return df[RETURN_COLUMN].to_numpy(dtype=np.float64)
 
 
 def fit(train_df: pd.DataFrame, config: Config, seed: int, device: str = "cpu") -> Fitted:

@@ -1,9 +1,14 @@
 """Silver -> features (gold): engineer model-ready features from refined quotes.
 
 Every feature is computed purely from past values (window frames look
-backward, `lag`/no forward peeking) except `target_next_close`, which is
-deliberately the one forward-looking column — the supervised label for the
-baseline model and, later, the LSTM.
+backward, `lag`/no forward peeking) except the two `target_*` columns,
+which are deliberately forward-looking: the supervised labels.
+
+Returns, moving averages and volatility are computed from the adjusted
+close, so a dividend payout does not show up as a price drop. The moving
+averages and the volatility are then rescaled to the day's own raw close
+(`* closing_price / adjusted_close`): they stay in the BRL a reader sees
+that day, and their ratio to `closing_price` is free of payouts.
 """
 
 import logging
@@ -23,21 +28,23 @@ select
     trade_date,
     closing_price,
     trade_volume,
-    (closing_price / lag(closing_price) over w) - 1
+    (adjusted_close / lag(adjusted_close) over w) - 1
         as daily_return,
-    avg(closing_price) over (
+    avg(adjusted_close) over (
         partition by ticker order by trade_date
         rows between 4 preceding and current row
-    ) as ma_5,
-    avg(closing_price) over (
+    ) * closing_price / adjusted_close as ma_5,
+    avg(adjusted_close) over (
         partition by ticker order by trade_date
         rows between 9 preceding and current row
-    ) as ma_10,
-    stddev_samp(closing_price) over (
+    ) * closing_price / adjusted_close as ma_10,
+    stddev_samp(adjusted_close) over (
         partition by ticker order by trade_date
         rows between 4 preceding and current row
-    ) as volatility_5,
-    lead(closing_price) over w as target_next_close
+    ) * closing_price / adjusted_close as volatility_5,
+    -- What will be quoted tomorrow, and what was really earned by then.
+    lead(closing_price) over w as target_next_close,
+    (lead(adjusted_close) over w / adjusted_close) - 1 as target_next_return
 from silver
 window w as (partition by ticker order by trade_date)
 """
