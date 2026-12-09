@@ -32,5 +32,11 @@ class Settings(BaseSettings):
     mlflow_tracking_uri: str = "sqlite:///mlflow.db"
     mlflow_experiment: str = "b3-pulse-baseline"
 
+    # What the API serves: a registered model and the alias to follow.
+    served_model: str = "b3-pulse-baseline"
+    served_alias: str = "champion"
+    # How often the API asks the registry whether the alias has moved.
+    registry_poll_seconds: float = 300.0
+
 
 settings = Settings()
