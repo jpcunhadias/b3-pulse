@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from b3_pulse.api import schemas, service
+from b3_pulse.api.model_store import store
 from b3_pulse.config import settings
 from b3_pulse.logging_config import configure_logging
 
@@ -16,11 +17,17 @@ logger = logging.getLogger(__name__)
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     configure_logging()
     logger.info(
-        "b3-pulse API starting (default ticker=%s, mlflow=%s)",
+        "b3-pulse API starting (default ticker=%s, mlflow=%s, serving %s@%s)",
         settings.ticker,
         settings.mlflow_tracking_uri,
+        store.name,
+        store.alias,
     )
+    # The model is loaded in the background: the API answers /health at
+    # once, whether or not MLflow is reachable yet.
+    store.start()
     yield
+    store.stop()
     logger.info("b3-pulse API shutting down")
 
 
@@ -46,7 +53,8 @@ async def log_requests(
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok"}
+    """Liveness, plus which model version is being served (or why none is)."""
+    return {"status": "ok", "model": store.status()}
 
 
 @app.post("/ingest", response_model=schemas.IngestResponse)
@@ -72,6 +80,8 @@ def quotes(ticker: str = settings.ticker, limit: int = 90) -> list[schemas.Quote
 def predict(ticker: str = settings.ticker) -> schemas.PredictionResponse:
     try:
         result = service.predict_next_close(ticker)
+    except service.ModelNotReady as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return schemas.PredictionResponse(**result)
@@ -80,7 +90,9 @@ def predict(ticker: str = settings.ticker) -> schemas.PredictionResponse:
 @app.get("/model/metrics", response_model=schemas.ModelMetrics)
 def model_metrics(ticker: str = settings.ticker) -> schemas.ModelMetrics:
     try:
-        result = service.get_latest_metrics(ticker)
+        result = service.get_served_metrics(ticker)
+    except service.ModelNotReady as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return schemas.ModelMetrics(**result)

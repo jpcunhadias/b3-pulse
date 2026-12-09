@@ -19,6 +19,7 @@ dependencies = [
     "s3fs>=2026.7.0",
     "scikit-learn>=1.9.0",
     "streamlit>=1.63.0",
+    "torch>=2.15.0",
     "uvicorn>=0.52.4",
     "yfinance>=1.7.0",
 ]

@@ -1,0 +1,77 @@
+# b3-pulse on the home server, next to the shared stack (Postgres, Garage,
+# MLflow). Not for local development: that is infra/docker-compose.yml.
+#
+# From the repo's clone on the server (~/projects/b3-pulse):
+#   docker compose -f compose.server.yaml --env-file .env.server up -d --build
+#
+# .env.server lives on the server only (see .env.server.example).
+# The whole procedure is in docs/deploy.md.
+
+name: b3-pulse # compose project: the API container is b3-pulse-api-1
+
+# Where the shared stack is, for both services. These are the names the
+# infra network resolves. Nothing else works from in here: the server's
+# Tailscale IP times out, and off this network model downloads fail.
+x-stack-env: &stack-env
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  MLFLOW_TRACKING_USERNAME: ${MLFLOW_USERNAME:?}
+  MLFLOW_TRACKING_PASSWORD: ${MLFLOW_PASSWORD:?}
+  # The lake. The settings are still called MINIO_*; the store is Garage,
+  # which gives the service one bucket (the layers become prefixes of it)
+  # and rejects requests signed for any region but its own.
+  MINIO_ENDPOINT: http://garage:3900
+  MINIO_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?}
+  MINIO_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?}
+  S3_REGION: garage
+  LAKE_BUCKET: ${S3_BUCKET:?}
+  # Views over the lake only, rebuilt whenever the file is missing.
+  WAREHOUSE_PATH: /tmp/warehouse.duckdb
+
+services:
+  api:
+    image: b3-pulse:server
+    build: .
+    restart: unless-stopped # back after a reboot or a Docker restart
+    environment:
+      <<: *stack-env
+      # The registered model whose `champion` alias the API follows.
+      SERVED_MODEL: ${SERVED_MODEL:-b3-pulse-baseline}
+    ports:
+      # The address in front is the only thing that keeps this off the LAN:
+      # Docker publishes ports past ufw. `:?` makes an empty TAILSCALE_IP an
+      # error; without it Compose would quietly publish on every interface.
+      - "${TAILSCALE_IP:?set TAILSCALE_IP in .env.server}:${PORT:?set PORT in .env.server}:8000"
+    networks: [infra]
+    healthcheck:
+      # Python's stdlib, so the image needs no curl. /health answers even
+      # with no model loaded; it reports which version is being served.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    # No `gpus:` here. The server has one 11 GB card; an API holding part of
+    # it all day would take it from the training runs.
+    # No volumes either: state goes to Garage and MLflow, which the nightly
+    # backup copies. A volume is not backed up.
+
+  # Jobs, not a service: each runs once and exits, and `up` never starts
+  # one. Check that the GPU is free first (nvidia-smi, tmux ls).
+  #   ... run --rm train b3-pulse                                  # fill the lake
+  #   ... run --rm train python -m b3_pulse.smoke --require-gpu    # check GPU, lake, MLflow
+  #   ... run --rm train                                           # train and register the baseline
+  train:
+    image: b3-pulse:server # the image the api service builds, never pulled
+    pull_policy: never
+    profiles: [job]
+    command: ["python", "-m", "b3_pulse.models.baseline.train"]
+    # The job gets the card for as long as it runs. The baseline does not
+    # use it; the check does, and so will the LSTM.
+    gpus: all
+    environment: *stack-env
+    networks: [infra]
+
+networks:
+  infra:
+    name: infra_infra # created by the shared stack in ~/infra
+    external: true

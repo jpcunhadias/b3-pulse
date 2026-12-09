@@ -17,7 +17,7 @@ version control — not published in this repo.
 |---|---|---|
 | 1 | Ingestion + lakehouse (bronze/silver) | Done |
 | 2 | Feature store + baseline model + API + dashboard | Done |
-| 3 | LSTM forecaster + MLOps | Not started |
+| 3 | LSTM forecaster + MLOps | In progress: the API follows the registry and the home-server deploy files are in place (not deployed yet); the LSTM is not written |
 
 ## Architecture
 
@@ -42,8 +42,9 @@ yfinance ──▶ bronze (MinIO, raw parquet, daily partition)
 
 ```
 src/b3_pulse/
-  config.py     Settings (ticker, MinIO, MLflow) via pydantic-settings + .env
-  lake.py       Shared DuckDB connection wired to MinIO; bucket path helpers
+  config.py     Settings (ticker, object store, MLflow) via pydantic-settings + .env
+  lake.py       Shared DuckDB connection wired to the S3-compatible store; path helpers
+  smoke.py      Checks the device, the feature store and MLflow without training
   ingestion/    fetch.py        -- yfinance -> bronze parquet
   transform/    refine.py       -- bronze -> silver (DuckDB SQL)
                 catalog.py      -- registers views in the local warehouse
@@ -51,9 +52,13 @@ src/b3_pulse/
   models/
     baseline/   train.py        -- GradientBoostingRegressor, MLflow-tracked
     lstm/       (part 3, not yet built)
+    registry.py                 -- what a served model must accept, return and declare
+    device.py                   -- picks cuda / mps / cpu after proving it works
   api/          app.py, service.py, schemas.py -- FastAPI service
+                model_store.py  -- loads the champion in the background and follows the alias
   dashboard/    app.py          -- Streamlit UI, consumes the API over HTTP
 infra/          docker-compose.yml -- local MinIO + bucket bootstrap
+Dockerfile, compose.server.yaml -- the home-server deploy (docs/deploy.md)
 tests/          SQL-logic and API unit tests (no live infra required)
 ```
 
@@ -84,11 +89,21 @@ uv run streamlit run src/b3_pulse/dashboard/app.py      # http://localhost:8501
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/health` | Liveness check |
+| GET | `/health` | Liveness check, plus the model version being served |
 | POST | `/ingest` | Runs ingest → refine → build-features for a ticker |
 | GET | `/quotes` | Recent refined quotes (for charting) |
 | GET | `/predict` | Next-day close prediction from the current champion model |
-| GET | `/model/metrics` | Latest training run's MAE / RMSE / MAPE |
+| GET | `/model/metrics` | MAE / RMSE / MAPE of the training run behind the served model |
+
+The API loads the `champion` version of the registered model in the
+background and reloads it when the alias moves; `/predict` answers 503
+until a model is loaded.
+
+## Running on the home server
+
+Part 3 trains on a GPU and serves from a private home server, reachable
+over a VPN only. The image, the compose file and the commands are in
+[`docs/deploy.md`](docs/deploy.md). Not deployed yet.
 
 ## Inspecting data and model runs
 
