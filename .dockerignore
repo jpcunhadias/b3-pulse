@@ -17,6 +17,7 @@ notebooks/
 tests/
 docs/
 infra/
+deploy/
 .pytest_cache
 .ruff_cache
 .mypy_cache
