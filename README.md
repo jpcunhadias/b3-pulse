@@ -17,7 +17,7 @@ version control — not published in this repo.
 |---|---|---|
 | 1 | Ingestion + lakehouse (bronze/silver) | Done |
 | 2 | Feature store + baseline model + API + dashboard | Done |
-| 3 | LSTM forecaster + MLOps | In progress: LSTM, promotion rule and retrain job written and running on the home server; the LSTM only ties with the naive forecast, and three gaps are open (see the build log) |
+| 3 | LSTM forecaster + MLOps | In progress: LSTM, promotion rule and retrain job written and running on the home server; the LSTM does not beat the naive forecast beyond the noise, so the promotion rule does not serve it (see the build log) |
 
 ## Architecture
 

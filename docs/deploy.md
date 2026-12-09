@@ -8,7 +8,8 @@ off for days. Nothing here is a public URL.
 
 **Status: deployed on 2026-12-09.** The API runs on the server and serves
 `b3-pulse-baseline@champion`; the lake is in Garage and both models are in
-the shared MLflow. Still open: the lake has not yet been seen in a nightly
+the shared MLflow. Redeployed the same day with three fixes (build log in
+`architecture.md`); no LSTM version holds `champion`. Still open: the lake has not yet been seen in a nightly
 backup, and no reboot test has been done.
 
 Local development is unchanged: `infra/docker-compose.yml` (MinIO), a
@@ -61,8 +62,9 @@ Three rules hold this together. Each is in the code named after it.
   metadata. The API reads `lookback`, `feature_columns` and `ticker` from
   the model, so swapping the baseline for the LSTM needs no API change.
 - **Promotion** (same file). A new LSTM version becomes `champion` only
-  if its test MAE beats persistence (tomorrow = today) and beats the
-  current champion scored on the same days. The reason is written on the
+  if it beats persistence (tomorrow = today) and the current champion on
+  the same days, by more than the noise: the whole 95% interval of the
+  day-by-day difference has to be on its side. The reason is written on the
   model version as the tag `promotion`, promoted or not. The baseline's
   own training still points its alias at whatever it just trained.
 - **The API follows the alias** (`src/b3_pulse/api/model_store.py`). It is
@@ -208,14 +210,14 @@ On 2026-12-09, before the deploy:
 On 2026-12-09, on the server:
 
 - The image built from the lock file, and the GPU check passed inside it.
-- The pipeline filled the lake in Garage in 17 s (2,222 daily partitions).
+- The pipeline filled the lake in Garage in 17 s (2,221 daily partitions).
 - The full check passed: feature store read, a run and an artifact
   through `http://mlflow:5000` and back (client 3.16, server 3.15.1).
 - The baseline and the LSTM trained and registered; the LSTM on the GPU.
 - The API came up healthy on the Tailscale address only (the same port is
   refused on the LAN address), with no GPU and no volume.
 - From the Mac over the VPN: `/health` names `b3-pulse-baseline` version
-  1, `/predict` returns that same version, `/model/metrics` its run, and
+  2, `/predict` returns that same version, `/model/metrics` its run, and
   an unknown ticker gets a 404. Each answer takes about 0.7 to 1.1 s.
 
 Not checked yet: the lake in a nightly backup, a reboot, and the API
@@ -223,10 +225,6 @@ serving a registered LSTM version.
 
 ## What comes next
 
-- Three gaps the first server run exposed (details in the build log in
-  `architecture.md`): the promotion rule can be passed by a win inside the
-  noise, an in-progress trading day is ingested as if it had closed, and
-  returns are computed from prices that are not adjusted for dividends.
 - What the API should serve, given that the LSTM ties with persistence.
 - The weekly retrain as a systemd timer that skips the run when the GPU
   is busy and reports failures.
