@@ -11,9 +11,9 @@ version 2 of `b3-pulse-lstm`; the lake is in Garage and both models are in
 the shared MLflow. That version matches persistence and does not beat it,
 so the promotion rule did not promote it: its `champion` alias was set by
 hand, because the alternative was the baseline, which is four times
-worse (build log in `architecture.md`). Still open: the weekly timer is
-written but not installed, the lake has not yet been seen in a nightly
-backup, and no reboot test has been done.
+worse (build log in `architecture.md`). The weekly timer is installed
+and the lake is in the server's backup. Still open: no reboot test has
+been done, and the timer has not yet fired on its own.
 
 Local development is unchanged: `infra/docker-compose.yml` (MinIO), a
 SQLite `mlflow.db`, and the commands in the README.
@@ -156,9 +156,10 @@ curl -s 'http://gagau:8100/model/metrics?ticker=PETR4.SA'
 - On the server, `docker ps` shows the port as `<tailscale-ip>:8100->8000`,
   never `0.0.0.0:8100`. Docker publishes ports past the firewall, so the
   bind address is the only thing keeping the API off the house's LAN.
-- The backup: after the next nightly run,
-  `ssh home 'du -sh ~/infra/backups/objects/b3-pulse'` shows the lake.
-  Until that has been seen, the lake is "not yet confirmed in the backup".
+- The backup: `ssh home 'du -sh ~/infra/backups/objects/b3-pulse'` shows
+  the lake once a backup has run. Seen on 2026-12-09 after a backup run
+  by hand: 61 MB, 6,663 files (2,221 days in three layers), next to the
+  `mlflow` bucket that holds the models.
 - Coming back after a reboot is only proven by a reboot. That takes the
   whole server down, so it is done on purpose, not as part of a deploy.
 
@@ -261,11 +262,17 @@ Later the same day the API was switched to `b3-pulse-lstm` version 2
 (trained on the GPU, loaded on the CPU): `/health`, `/predict` and
 `/model/metrics` agree on it.
 
-Not checked yet: the lake in a nightly backup, and a reboot.
+The timer was installed the same day and the service started once by
+hand under systemd: it finished in 38 s, registered version 4, did not
+promote it, and left the API on version 2. A test notification from the
+server reached the phone, which is the channel a failed run reports on.
+
+Not checked yet: a run started by the timer itself, a failed run's alert,
+and a reboot.
 
 ## What comes next
 
-- Installing the weekly timer, after a run of `deploy/retrain.sh` by hand.
+- The first scheduled retrain (Sunday 2026-12-13, 04:00).
 - Inputs that might carry information the price history does not: Brent,
   USD/BRL, the Ibovespa. Until something beats persistence beyond the
   noise, the served model is an honest "no change".
