@@ -16,6 +16,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+# Server credentials: written on the server, never committed.
+.env.server
+.env.server.*
+!.env.server.example
 mlruns/
 mlartifacts/
 mlflow.db

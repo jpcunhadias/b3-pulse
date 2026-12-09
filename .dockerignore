@@ -1,0 +1,23 @@
+# Keeps secrets, data and local state out of the build context, so they
+# cannot end up in an image layer.
+.git
+.github
+.venv
+.env
+.env.*
+!.env.example
+!.env.server.example
+data/
+models/
+mlruns/
+mlartifacts/
+mlflow.db
+*.duckdb
+notebooks/
+tests/
+docs/
+infra/
+.pytest_cache
+.ruff_cache
+.mypy_cache
+__pycache__
