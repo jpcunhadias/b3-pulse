@@ -57,17 +57,17 @@ services:
 
   # Jobs, not a service: each runs once and exits, and `up` never starts
   # one. Check that the GPU is free first (nvidia-smi, tmux ls).
-  #   ... run --rm train b3-pulse                                  # fill the lake
+  #   ... run --rm train                                           # retrain: refresh the lake, train
+  #                                                                # the LSTM, promote it if it earns it
+  #   ... run --rm train b3-pulse                                  # fill the lake only
   #   ... run --rm train python -m b3_pulse.smoke --require-gpu    # check GPU, lake, MLflow
-  #   ... run --rm train                                           # train and register the baseline
+  #   ... run --rm train python -m b3_pulse.models.baseline.train  # train and register the baseline
   train:
     image: b3-pulse:server # the image the api service builds, never pulled
     pull_policy: never
     profiles: [job]
-    command: ["python", "-m", "b3_pulse.models.baseline.train"]
-    # The job gets the card for as long as it runs. The baseline does not
-    # use it; the check does, and so will the LSTM.
-    gpus: all
+    command: ["python", "-m", "b3_pulse.retrain", "--require-gpu"]
+    gpus: all # the job gets the card for as long as it runs
     environment: *stack-env
     networks: [infra]
 
