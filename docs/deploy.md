@@ -6,10 +6,11 @@ stack of Postgres, an S3-compatible object store (Garage) and MLflow. It
 is private: reachable over my VPN (Tailscale) only, and sometimes switched
 off for days. Nothing here is a public URL.
 
-**Status: not deployed yet.** Written on 2026-12-09. The files below
-exist and pass the checks listed under "What has been checked"; the image
-has not been built and nothing runs on the server. When the deploy is
-done, change this line and correct anything that turned out different.
+**Status: deployed on 2026-12-09.** The API runs on the server and serves
+`b3-pulse-baseline@champion`; the lake is in Garage and both models are in
+the shared MLflow. Redeployed the same day with three fixes (build log in
+`architecture.md`); no LSTM version holds `champion`. Still open: the lake has not yet been seen in a nightly
+backup, and no reboot test has been done.
 
 Local development is unchanged: `infra/docker-compose.yml` (MinIO), a
 SQLite `mlflow.db`, and the commands in the README.
@@ -24,7 +25,7 @@ Shared stack:   MLflow account (tracking and registry), Garage bucket (the lake)
 State:          bronze / silver / features parquet -> Garage bucket b3-pulse   -> in the nightly backup
                 runs, metrics, registered models   -> MLflow                    -> in the nightly backup
                 warehouse.duckdb (views only)      -> /tmp in each container    -> not backed up, rebuilt on open
-GPU:            jobs only. Not measured yet; fill in after the first LSTM run.
+GPU:            jobs only. A full retrain (ingest, 8 fits, logging) takes about 40 s; memory not measured.
 Schedule:       none yet. Planned: weekly retrain, Sundays 04:00 server time.
 Writes on the server: clone, 2 accounts, image build, compose up
 ```
@@ -42,6 +43,10 @@ compose service `train` (run by hand, exits when done, has the GPU)
                                         a run and an artifact through MLflow and back
   python -m b3_pulse.models.baseline.train
                                         train, log, register, point `champion` at it   (MLflow)
+  python -m b3_pulse.retrain --require-gpu   (the default command)
+                                        refresh the lake, train the LSTM on the GPU, log the run,
+                                        register a version of b3-pulse-lstm, and move its
+                                        `champion` alias only if the new version earns it
 
 compose service `api` (always on, no GPU)
   background thread: every 5 minutes, ask MLflow which version `champion`
@@ -49,13 +54,19 @@ compose service `api` (always on, no GPU)
   /health says which version is being served, or why none is
 ```
 
-Two rules hold this together. Each is in the code named after it.
+Three rules hold this together. Each is in the code named after it.
 
 - **Serving contract** (`src/b3_pulse/models/registry.py`). A registered
   model is an MLflow pyfunc that takes the last `lookback` rows of
   features and returns the next day's close in BRL, and says so in its
   metadata. The API reads `lookback`, `feature_columns` and `ticker` from
   the model, so swapping the baseline for the LSTM needs no API change.
+- **Promotion** (same file). A new LSTM version becomes `champion` only
+  if it beats persistence (tomorrow = today) and the current champion on
+  the same days, by more than the noise: the whole 95% interval of the
+  day-by-day difference has to be on its side. The reason is written on the
+  model version as the tag `promotion`, promoted or not. The baseline's
+  own training still points its alias at whatever it just trained.
 - **The API follows the alias** (`src/b3_pulse/api/model_store.py`). It is
   never restarted to pick up a model. It starts without MLflow, keeps
   serving the model it has if MLflow goes away, and picks up a moved alias
@@ -84,7 +95,7 @@ ssh home 'cut -d= -f1 ~/projects/b3-pulse/.env.server'      # key names only
 ```
 
 The rest runs on the server, inside tmux (the first build downloads
-about 6 GB of PyTorch and CUDA libraries):
+about 6 GB of PyTorch and CUDA libraries; the image is 10.3 GB):
 
 ```bash
 ssh home
@@ -100,14 +111,34 @@ dc run --rm train python -m b3_pulse.smoke --require-gpu --device-only
 dc run --rm train b3-pulse
 dc run --rm train python -m b3_pulse.smoke --require-gpu
 
-# 5. Something to serve before the LSTM exists: the baseline, trained here.
-#    It loses to persistence (docs/eval-review-2026-10-20.md); it is here to
-#    prove the path from registry to /predict, not to be believed.
-dc run --rm train
+# 5. Something to serve first: the baseline, trained here. It loses to
+#    persistence (docs/eval-review-2026-10-20.md); it is here to prove the
+#    path from registry to /predict, not to be believed.
+dc run --rm train python -m b3_pulse.models.baseline.train
 
 # 6. Start the API.
 dc up -d
+
+# 7. The LSTM: train on the GPU, register, and let the rule decide.
+dc run --rm train
 ```
+
+## Serving the LSTM
+
+The run's metrics and the `promotion` tag on the new version (MLflow UI,
+`http://gagau:5000`) say whether it became `champion` of `b3-pulse-lstm`.
+The API serves it once `.env.server` names that model:
+
+```bash
+echo SERVED_MODEL=b3-pulse-lstm >> .env.server
+dc up -d                                    # recreates the api container
+curl -s http://gagau:8100/health            # from the Mac
+```
+
+To serve a version the rule did not promote, move the alias by hand in
+the MLflow UI. That is a decision; the job never makes it. A registered
+LSTM is pickled by reference to this package, so it loads only where
+`b3_pulse` is installed, which the image guarantees.
 
 ## Check
 
@@ -161,9 +192,12 @@ is a separate step in the provisioning repo.
 
 ## What has been checked
 
-On 2026-12-09, before any deploy:
+On 2026-12-09, before the deploy:
 
 - `ruff`, `mypy` and `pytest` on the Mac; the tests use no live service.
+- The retrain job end to end on the Mac's CPU against a throwaway MLflow:
+  trained, logged, registered, refused promotion with the reason tagged,
+  and the registered version loaded and predicted through the model store.
 - The model store against the project's real local registry: it loaded
   `b3-pulse-baseline@champion` and predicted from it.
 - The exact `uv.lock` on the server's GPU, in a throwaway container:
@@ -173,18 +207,24 @@ On 2026-12-09, before any deploy:
   the given address and port only, no GPU; `train` with the GPU and
   behind a profile; an empty `TAILSCALE_IP` or a missing key is an error.
 
-Not checked, because it needs the deploy: the image build, the lake code
-against Garage, MLflow through `http://mlflow:5000` (the project's client
-is 3.16, the server 3.15.1), and how fast `/quotes` and `/predict` are
-when every request reads about 2,000 one-day parquet files from Garage.
+On 2026-12-09, on the server:
+
+- The image built from the lock file, and the GPU check passed inside it.
+- The pipeline filled the lake in Garage in 17 s (2,221 daily partitions).
+- The full check passed: feature store read, a run and an artifact
+  through `http://mlflow:5000` and back (client 3.16, server 3.15.1).
+- The baseline and the LSTM trained and registered; the LSTM on the GPU.
+- The API came up healthy on the Tailscale address only (the same port is
+  refused on the LAN address), with no GPU and no volume.
+- From the Mac over the VPN: `/health` names `b3-pulse-baseline` version
+  2, `/predict` returns that same version, `/model/metrics` its run, and
+  an unknown ticker gets a 404. Each answer takes about 0.7 to 1.1 s.
+
+Not checked yet: the lake in a nightly backup, a reboot, and the API
+serving a registered LSTM version.
 
 ## What comes next
 
-- The LSTM (`src/b3_pulse/models/lstm/`), logged as a pyfunc that follows
-  the serving contract, with `SERVED_MODEL=b3-pulse-lstm` in `.env.server`
-  once one is worth serving.
-- A promotion rule: a new version becomes `champion` only if it beats
-  persistence and the current champion on the same test days. Today the
-  baseline's training points `champion` at whatever it just trained.
+- What the API should serve, given that the LSTM ties with persistence.
 - The weekly retrain as a systemd timer that skips the run when the GPU
   is busy and reports failures.
