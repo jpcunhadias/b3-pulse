@@ -144,6 +144,35 @@ single-bucket store, and the home-server image and compose file exist
 The list below is the plan as first written; the deploy target became the
 home server.
 
+**The LSTM** (`models/lstm/`) applies the baseline's lesson: it is fed
+returns and ratios, predicts the next day's return, and the last close is
+multiplied back in, so no price level is baked in. It is scored the way
+the evaluation review asked for: persistence on the same held-out days
+with a block-bootstrap interval on the difference, five seeds, and the
+same recipe from three earlier cutoffs. Hyperparameters are fixed and
+were not tuned on the test rows.
+
+First result, from a development run on the Mac's CPU on 2026-12-09
+(PETR4.SA, data to 2026-12-07, a throwaway local registry; the server
+run's logged metrics replace these figures once it exists):
+
+| Predictor | MAE on the last 444 trading days (BRL) |
+|---|---|
+| Persistence: tomorrow's close = today's close | 0.535 |
+| LSTM (served seed; five seeds give 0.536 ± 0.002) | 0.537 |
+| 5-day moving average | 0.889 |
+| Gradient-boosting baseline, retrained on the same split | 2.149 |
+
+The LSTM ties with persistence: the difference is +0.002 BRL with a 95%
+interval of −0.007 to +0.011, and it beat persistence in one of the three
+earlier cutoffs. Its predicted returns are about an eighth as variable as
+the real ones, which is to say it has learned to predict roughly "no
+change".
+That is the expected outcome for next-day prices from price history
+alone, and the promotion rule treats it accordingly: the version is
+registered and tagged "does not beat persistence", and the `champion`
+alias is not moved.
+
 - LSTM trained on the same silver data.
 - Model versioned in the MLflow registry.
 - FastAPI `/predict` — planned: Dockerize it and deploy to a low-cost

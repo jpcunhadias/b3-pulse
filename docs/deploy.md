@@ -42,6 +42,10 @@ compose service `train` (run by hand, exits when done, has the GPU)
                                         a run and an artifact through MLflow and back
   python -m b3_pulse.models.baseline.train
                                         train, log, register, point `champion` at it   (MLflow)
+  python -m b3_pulse.retrain --require-gpu   (the default command)
+                                        refresh the lake, train the LSTM on the GPU, log the run,
+                                        register a version of b3-pulse-lstm, and move its
+                                        `champion` alias only if the new version earns it
 
 compose service `api` (always on, no GPU)
   background thread: every 5 minutes, ask MLflow which version `champion`
@@ -49,13 +53,18 @@ compose service `api` (always on, no GPU)
   /health says which version is being served, or why none is
 ```
 
-Two rules hold this together. Each is in the code named after it.
+Three rules hold this together. Each is in the code named after it.
 
 - **Serving contract** (`src/b3_pulse/models/registry.py`). A registered
   model is an MLflow pyfunc that takes the last `lookback` rows of
   features and returns the next day's close in BRL, and says so in its
   metadata. The API reads `lookback`, `feature_columns` and `ticker` from
   the model, so swapping the baseline for the LSTM needs no API change.
+- **Promotion** (same file). A new LSTM version becomes `champion` only
+  if its test MAE beats persistence (tomorrow = today) and beats the
+  current champion scored on the same days. The reason is written on the
+  model version as the tag `promotion`, promoted or not. The baseline's
+  own training still points its alias at whatever it just trained.
 - **The API follows the alias** (`src/b3_pulse/api/model_store.py`). It is
   never restarted to pick up a model. It starts without MLflow, keeps
   serving the model it has if MLflow goes away, and picks up a moved alias
@@ -100,14 +109,34 @@ dc run --rm train python -m b3_pulse.smoke --require-gpu --device-only
 dc run --rm train b3-pulse
 dc run --rm train python -m b3_pulse.smoke --require-gpu
 
-# 5. Something to serve before the LSTM exists: the baseline, trained here.
-#    It loses to persistence (docs/eval-review-2026-10-20.md); it is here to
-#    prove the path from registry to /predict, not to be believed.
-dc run --rm train
+# 5. Something to serve first: the baseline, trained here. It loses to
+#    persistence (docs/eval-review-2026-10-20.md); it is here to prove the
+#    path from registry to /predict, not to be believed.
+dc run --rm train python -m b3_pulse.models.baseline.train
 
 # 6. Start the API.
 dc up -d
+
+# 7. The LSTM: train on the GPU, register, and let the rule decide.
+dc run --rm train
 ```
+
+## Serving the LSTM
+
+The run's metrics and the `promotion` tag on the new version (MLflow UI,
+`http://gagau:5000`) say whether it became `champion` of `b3-pulse-lstm`.
+The API serves it once `.env.server` names that model:
+
+```bash
+echo SERVED_MODEL=b3-pulse-lstm >> .env.server
+dc up -d                                    # recreates the api container
+curl -s http://gagau:8100/health            # from the Mac
+```
+
+To serve a version the rule did not promote, move the alias by hand in
+the MLflow UI. That is a decision; the job never makes it. A registered
+LSTM is pickled by reference to this package, so it loads only where
+`b3_pulse` is installed, which the image guarantees.
 
 ## Check
 
@@ -164,6 +193,9 @@ is a separate step in the provisioning repo.
 On 2026-12-09, before any deploy:
 
 - `ruff`, `mypy` and `pytest` on the Mac; the tests use no live service.
+- The retrain job end to end on the Mac's CPU against a throwaway MLflow:
+  trained, logged, registered, refused promotion with the reason tagged,
+  and the registered version loaded and predicted through the model store.
 - The model store against the project's real local registry: it loaded
   `b3-pulse-baseline@champion` and predicted from it.
 - The exact `uv.lock` on the server's GPU, in a throwaway container:
@@ -180,11 +212,8 @@ when every request reads about 2,000 one-day parquet files from Garage.
 
 ## What comes next
 
-- The LSTM (`src/b3_pulse/models/lstm/`), logged as a pyfunc that follows
-  the serving contract, with `SERVED_MODEL=b3-pulse-lstm` in `.env.server`
-  once one is worth serving.
-- A promotion rule: a new version becomes `champion` only if it beats
-  persistence and the current champion on the same test days. Today the
-  baseline's training points `champion` at whatever it just trained.
+- The first LSTM run on the server, and the decision it forces: in
+  development runs the LSTM ties with persistence (see the build log in
+  `architecture.md`), so the rule does not promote it.
 - The weekly retrain as a systemd timer that skips the run when the GPU
   is busy and reports failures.

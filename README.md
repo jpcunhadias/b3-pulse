@@ -17,7 +17,7 @@ version control — not published in this repo.
 |---|---|---|
 | 1 | Ingestion + lakehouse (bronze/silver) | Done |
 | 2 | Feature store + baseline model + API + dashboard | Done |
-| 3 | LSTM forecaster + MLOps | In progress: the API follows the registry and the home-server deploy files are in place (not deployed yet); the LSTM is not written |
+| 3 | LSTM forecaster + MLOps | In progress: LSTM, promotion rule and retrain job written, home-server deploy files in place; not deployed yet, and the LSTM only ties with the naive forecast (see the build log) |
 
 ## Architecture
 
@@ -45,14 +45,16 @@ src/b3_pulse/
   config.py     Settings (ticker, object store, MLflow) via pydantic-settings + .env
   lake.py       Shared DuckDB connection wired to the S3-compatible store; path helpers
   smoke.py      Checks the device, the feature store and MLflow without training
+  retrain.py    Job: refresh the lake, train the LSTM, promote it if it earns it
   ingestion/    fetch.py        -- yfinance -> bronze parquet
   transform/    refine.py       -- bronze -> silver (DuckDB SQL)
                 catalog.py      -- registers views in the local warehouse
   features/     build.py        -- silver -> gold feature store
   models/
     baseline/   train.py        -- GradientBoostingRegressor, MLflow-tracked
-    lstm/       (part 3, not yet built)
-    registry.py                 -- what a served model must accept, return and declare
+    lstm/       model.py        -- return-predicting LSTM and the wrapper MLflow serves
+                train.py        -- training, backtest, comparison with persistence, registration
+    registry.py                 -- serving contract and the rule for promoting a model
     device.py                   -- picks cuda / mps / cpu after proving it works
   api/          app.py, service.py, schemas.py -- FastAPI service
                 model_store.py  -- loads the champion in the background and follows the alias
@@ -76,6 +78,7 @@ MinIO console: http://localhost:9001 (`b3pulse` / `b3pulse123`).
 ```bash
 uv run b3-pulse                              # ingest -> refine -> build features -> register warehouse views
 uv run python -m b3_pulse.models.baseline.train
+uv run python -m b3_pulse.retrain            # LSTM: refresh, train, register, promote only if it earns it
 ```
 
 ## Running the service
