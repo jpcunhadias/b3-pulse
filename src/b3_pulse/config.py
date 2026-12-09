@@ -7,6 +7,11 @@ class Settings(BaseSettings):
     ticker: str = "PETR4.SA"
     start_date: str = "2018-01-01"
     end_date: str | None = None
+    # A trading day counts as finished once this hour has passed in the
+    # exchange's timezone (B3's after-market ends before 19:00). Until
+    # then the day's bar is still moving and is not ingested.
+    market_timezone: str = "America/Sao_Paulo"
+    market_close_hour: int = 19
 
     # Object store. The names say MinIO because that is what runs locally,
     # but any S3-compatible store works.
